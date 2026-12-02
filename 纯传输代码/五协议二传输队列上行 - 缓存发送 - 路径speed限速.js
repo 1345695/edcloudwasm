@@ -1911,13 +1911,9 @@ const urlListCacheDict = new Map(), urlListCacheKeys = new Array(urlParamCacheLi
 let urlListCacheIndex = 0;
 const portMap = {1: 1080, 2: 80, 5: 3478, 6: 443, 7: 5349};
 const establishTcpConnection = async (parsedRequest, request) => {
-    let u = request.url, clean = u.slice(u.indexOf('/', 10) + 1), l = clean.length, list = [];
-    if (l > 3 && clean.charCodeAt(l - 4) === 47 && clean.charCodeAt(l - 3) === 84 && clean.charCodeAt(l - 2) === 117 && clean.charCodeAt(l - 1) === 110) {
-        clean = clean.slice(0, l - 4);
-    } else {
-        const c = clean.charCodeAt(l - 1);
-        if (c === 47 || c === 61) clean = clean.slice(0, l - 1);
-    }
+    let u = request.url, clean = u.slice(u.indexOf('/', 10) + 1), list = [];
+    const c = clean.charCodeAt(clean.length - 1);
+    if (c === 47 || c === 61) clean = clean.slice(0, -1);
     let cachedResult = urlListCacheDict.get(clean);
     if (cachedResult !== undefined) {
         list = cachedResult.list;
