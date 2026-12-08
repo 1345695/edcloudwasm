@@ -531,19 +531,21 @@ const handleXwebPost = async (request) => {
     const close = () => {if (state.xwebPipeTo) state.xwebPipeTo = false, reader.cancel().catch(() => {}), responseWriter.close().catch(() => {})};
     const writable = {send(chunk) {if (chunk?.byteLength) return responseWriter.write(chunk)}};
     (async () => {
-        let bufferView = new Uint8Array(32768), spareBuffer = new ArrayBuffer(8192), used = 0, uploaded = 0, timerId = null, done, value;
+        let bufferView = new Uint8Array(32768), spareBuffer = new ArrayBuffer(8192), used = 0, uploaded = 0, timerId = null, isReading = false, needsFlush = false, protectFlush = false, done, value;
         const flush = () => {
+            if (isReading) return needsFlush = true;
             if (used > 0 && state.tcpWriter && bufferView) (state.tcpWriter(bufferView.subarray(0, used)), used = 0);
-            timerId && (clearTimeout(timerId), timerId = null);
+            needsFlush = false, protectFlush = false, timerId && (clearTimeout(timerId), timerId = null);
         };
         try {
             while (true) {
-                if (used > 0 && state.tcpWriter) {
+                if (used > 0 && protectFlush) {
                     ({done, value} = await reader.read(new Uint8Array(spareBuffer, 0, 8192)));
                     bufferView.set(value, used), spareBuffer = value.buffer;
                 } else {
+                    isReading = used > 0;
                     ({done, value} = await reader.read(new Uint8Array(bufferView.buffer, used, 8192)));
-                    bufferView = new Uint8Array(value.buffer);
+                    isReading = false, bufferView = new Uint8Array(value.buffer);
                 }
                 if (done) break;
                 const chunkLen = value.byteLength;
@@ -557,7 +559,7 @@ const handleXwebPost = async (request) => {
                         request.body.pipeThrough(upBridge).pipeTo(state.tcpSocket.writable);
                         break;
                     }
-                    used > 24576 ? flush() : (timerId ||= setTimeout(flush, 1));
+                    needsFlush || used > 24576 ? flush() : (protectFlush = chunkLen < 8192, timerId ||= setTimeout(flush, 1));
                 } else {
                     state.needMore = false;
                     await handleSession(bufferView.subarray(0, used), state, request, writable, close);
@@ -568,7 +570,7 @@ const handleXwebPost = async (request) => {
                     if (!state.needMore) used = 0;
                 }
             }
-        } catch {used = 0, close()} finally {flush()}
+        } catch {used = 0, close()} finally {isReading = false, flush()}
     })().catch(close);
     return new Response(bridge.readable, {headers: xwebHeaders});
 };
