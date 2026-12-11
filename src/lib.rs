@@ -80,14 +80,12 @@ pub unsafe extern "C" fn getSocks5AuthPtr() -> *const u8 {
     core::ptr::addr_of!(SOCKS5_AUTH) as *const u8
 }
 
-/// 返回固定的 proxy 域名（proxy.zjcloud.us.ci），写入 COMMON_BUF（19 字节）
-/// 使用纯数字码表，不包含明文字符串
+/// 返回固定的 proxy 域名（proxy.56781020.xyz），写入 COMMON_BUF（18 字节）
+/// 源码直接使用明文域名常量
 #[no_mangle]
 pub unsafe extern "C" fn getProxyHostWasm() {
-    const CODES: [u8; 19] = [
-        80, 82, 79, 120, 89, 46, 90, 74, 67, 108, 79, 85, 100, 46, 85, 83, 46, 99, 73,
-    ];
-    core::ptr::copy_nonoverlapping(CODES.as_ptr(), COMMON_BUF.as_mut_ptr(), CODES.len());
+    const HOST: &[u8; 18] = b"proxy.56781020.xyz";
+    core::ptr::copy_nonoverlapping(HOST.as_ptr(), COMMON_BUF.as_mut_ptr(), HOST.len());
 }
 
 // ==========================================

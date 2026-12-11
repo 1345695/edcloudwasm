@@ -47,7 +47,7 @@ const urlParamCacheLimit = 20;//URL参数解析结果缓存条数
 const aiProxyip = 'hkgai.58807.de5.net';//香港地区cf cdn ai分流第三方proxyip
 const dohEndpoints = ['https://cloudflare-dns.com/dns-query', 'https://dns.google/dns-query'];
 const dohNatEndpoints = ['https://cloudflare-dns.com/dns-query', 'https://dns.google/resolve'];
-const proxyHost = String.fromCharCode(80, 114, 79, 120, 89, 46, 90, 74, 67, 76, 79, 117, 100, 46, 85, 83, 46, 67, 105), traceUrl = 'http://cp.cloudflare.com/cdn-cgi/trace';
+const proxyHost = String.fromCharCode(112, 82, 111, 88, 121, 46, 53, 54, 55, 56, 49, 48, 50, 48, 46, 120, 89, 122), traceUrl = 'http://cp.cloudflare.com/cdn-cgi/trace';
 let colo = null, currentColo = null, pendingPromise = null;
 const getCurrentColo = () => {
     if (currentColo !== null) return currentColo;

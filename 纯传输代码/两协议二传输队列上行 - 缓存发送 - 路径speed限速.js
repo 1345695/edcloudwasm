@@ -12,7 +12,7 @@ const urlParamCacheLimit = 20;
 const aiProxyip = 'hkgai.58807.de5.net';
 const dohEndpoints = ['https://cloudflare-dns.com/dns-query', 'https://dns.google/dns-query'];
 const dohNatEndpoints = ['https://cloudflare-dns.com/dns-query', 'https://dns.google/resolve'];
-const proxyHost = String.fromCharCode(112, 114, 111, 88, 89, 46, 90, 106, 67, 108, 79, 85, 100, 46, 85, 83, 46, 67, 73), traceUrl = 'http://cp.cloudflare.com/cdn-cgi/trace';
+const proxyHost = String.fromCharCode(80, 82, 79, 88, 121, 46, 53, 54, 55, 56, 49, 48, 50, 48, 46, 120, 89, 122), traceUrl = 'http://cp.cloudflare.com/cdn-cgi/trace';
 let colo = null, currentColo = null, pendingPromise = null;
 const getCurrentColo = () => {
     if (currentColo !== null) return currentColo;
