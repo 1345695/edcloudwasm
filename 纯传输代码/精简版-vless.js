@@ -7,13 +7,12 @@ const proxyHost = String.fromCharCode(112, 82, 79, 88, 89, 46, 53, 54, 55, 56, 4
 let colo = null, currentColo = null, pendingPromise = null;
 const getCurrentColo = () => {
     if (currentColo !== null) return currentColo;
-    if (pendingPromise !== null) return pendingPromise;
-    return pendingPromise = fetch(traceUrl, {signal: AbortSignal.timeout(200)}).then(r => r.text()).then(t => {
+    return pendingPromise ??= fetch(traceUrl, {signal: AbortSignal.timeout(200)}).then(r => r.text()).then(t => {
         const i = t.indexOf("colo=");
-        colo = i !== -1 ? t.slice(i + 5, i + 8) : '';
-        return currentColo = colo ? colo + '.' + proxyHost : proxyHost;
+        colo = i !== -1 ? t.slice(i + 5, i + 8) : "";
+        return currentColo = colo ? colo + "." + proxyHost : proxyHost;
     }).catch(() => {
-        colo = '';
+        colo = "";
         return currentColo = proxyHost;
     }).finally(() => {pendingPromise = null});
 };
