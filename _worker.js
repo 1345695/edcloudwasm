@@ -26,8 +26,9 @@ const aiProxyip = 'hkgai.58807.de5.net';//香港地区cf cdn ai分流第三方pr
 const dohEndpoints = ['https://cloudflare-dns.com/dns-query', 'https://dns.google/dns-query'];
 const dohNatEndpoints = ['https://cloudflare-dns.com/dns-query', 'https://dns.google/resolve'];
 const instance = new WebAssembly.Instance(wasmModule);
-const {memory, getUuidPtr, getResultPtr, getDataPtr, getHttpAuthPtr, getSocks5AuthPtr, parseProtocolWasm, parseUrlWasm, isAiDomainWasm, initCredentialsWasm, getProxyHostWasm} = instance.exports;
-const wasmMem = new Uint8Array(memory.buffer), wasmRes = new Int32Array(memory.buffer, getResultPtr(), 35), dataPtr = getDataPtr();
+const {memory, getUuidPtr, getResultPtr, getDataPtr, getHttpAuthPtr, getSocks5AuthPtr, parseProtocolWasm, isAiDomainWasm, initCredentialsWasm, getProxyHostWasm, planBuildWasm, planEntryWasm, planItemWasm, getPlanOutPtr} = instance.exports;
+const wasmMem = new Uint8Array(memory.buffer), wasmRes = new Int32Array(memory.buffer, getResultPtr(), 35), dataPtr = getDataPtr(),
+    planOut = new Int32Array(memory.buffer, getPlanOutPtr(), 8);
 const getProxyHost = () => {
     getProxyHostWasm();
     const p = dataPtr;
@@ -254,21 +255,6 @@ const parseHostPort = (addr, defaultPort) => {
         port = addr.substring(idx + 1);
     }
     return [host, (port = parseInt(port), isNaN(port) ? defaultPort : port)];
-};
-const parseAuthString = (authParam, defaultPort = 1080) => {
-    let username, password, hostStr;
-    const atIndex = authParam.lastIndexOf('@');
-    if (atIndex === -1) {hostStr = authParam} else {
-        const cred = authParam.substring(0, atIndex);
-        hostStr = authParam.substring(atIndex + 1);
-        const colonIndex = cred.indexOf(':');
-        if (colonIndex === -1) {username = cred} else {
-            username = cred.substring(0, colonIndex);
-            password = cred.substring(colonIndex + 1);
-        }
-    }
-    const [hostname, port] = parseHostPort(hostStr, defaultPort);
-    return {username, password, hostname, port};
 };
 const isIPv4 = (str) => {
     const len = str.length;
@@ -1319,87 +1305,65 @@ const concurrentStrategyExec = (parsedRequest, params, exec, limit, txt) => {
     const attempts = params.map(param => Promise.resolve().then(() => exec(parsedRequest, param, limit, txt)));
     return raceAny(attempts);
 };
-const getUrlParam = (offset, len) => {
-    if (len <= 0) return null;
-    const sub = wasmMem.subarray(dataPtr + offset, dataPtr + offset + len);
-    return len <= 64 ? String.fromCharCode.apply(null, sub) : textDecoder.decode(sub);
+const getWasmStr = (ptr, len) => len > 0 ? textDecoder.decode(wasmMem.subarray(ptr, ptr + len)) : '';
+const directFailTable = new Set();
+const planCache = new Map(), fallbackPlan = {token: 20, normal: 3, ai: 3, lists: [new Array(3), new Array(3)]};
+const requestPlan = (clean) => {
+    const keyBytes = textEncoder.encode(clean);
+    if (keyBytes.length > 2048) return null;
+    wasmMem.set(keyBytes, dataPtr);
+    return planBuildWasm(keyBytes.length);
 };
-const urlListCacheDict = new Map(), urlListCacheKeys = new Array(urlParamCacheLimit), directFailTable = new Set();
-let urlListCacheIndex = 0;
-const portMap = {1: 1080, 2: 80, 5: 3478, 6: 443, 7: 5349};
+const buildPlanInfo = (clean) => {
+    const token = requestPlan(clean);
+    if (token === null) return fallbackPlan;
+    const info = {token, normal: planOut[0], ai: planOut[1], lists: [new Array(planOut[0]), new Array(planOut[1])]};
+    planCache.delete(clean);
+    if (planCache.size >= urlParamCacheLimit) planCache.delete(planCache.keys().next().value);
+    planCache.set(clean, info);
+    return info;
+};
 const establishTcpConnection = async (parsedRequest, request) => {
-    let u = request.url, clean = u.slice(u.indexOf('/', 10) + 1), list = [];
+    let u = request.url, clean = u.slice(u.indexOf('/', 10) + 1);
     const c = clean.charCodeAt(clean.length - 1);
     if (c === 47 || c === 61) clean = clean.slice(0, -1);
-    let cachedResult = urlListCacheDict.get(clean);
-    if (cachedResult !== undefined) {
-        list = cachedResult.list;
-        if (cachedResult.aiList && parsedRequest.isAiDomain) {
-            if (colo === null) await getCurrentColo();
-            if (colo === 'HKG') list = cachedResult.aiList;
-        }
-    } else {
-        let normalList = [], aiList = null;
-        if (clean.length < 6 || clean.length > 2048) {
-            normalList.push({type: 0}, {type: 3}, {type: 3, param: proxyHost});
-            aiList = [{type: 3, param: aiProxyip}, {type: 3}, {type: 3, param: proxyHost}];
-        } else {
-            const urlBytes = textEncoder.encode(clean);
-            wasmMem.set(urlBytes, dataPtr);
-            parseUrlWasm(urlBytes.length);
-            const r = wasmRes;
-            const ipParam = getUrlParam(r[21], r[22]), txtIpParam = getUrlParam(r[28], r[29]);
-            const proxyAll = r[23] === 1;
-            const proxyItems = [];
-            const add = (targetList, v, t, txt) => {
-                if (!v) return;
-                const parts = decodeURIComponent(v).split(',').filter(Boolean);
-                if (txt) {
-                    for (let i = 0; i < parts.length; i++) targetList.push({type: t, param: parts[i], txt});
-                } else if (parts.length) {
-                    const parsedParams = parts.map(part => {
-                        if (t === 4) return {nat64Auth: part, proxyAll};
-                        if (t === 8) {
-                            const auth = parseAuthString(part, 443);
-                            return auth.username && auth.password ? auth : {...auth, username: 'vpn', password: 'vpn'};
-                        }
-                        if (portMap[t]) return parseAuthString(part, portMap[t]);
-                        return part;
-                    });
-                    targetList.push({type: t, param: parsedParams, concurrent: true});
-                }
-            };
-            add(proxyItems, getUrlParam(r[15], r[16]), 1);
-            add(proxyItems, getUrlParam(r[17], r[18]), 2);
-            add(proxyItems, getUrlParam(r[26], r[27]), 6);
-            add(proxyItems, getUrlParam(r[32], r[33]), 8);
-            add(proxyItems, getUrlParam(r[24], r[25]), 5);
-            add(proxyItems, getUrlParam(r[30], r[31]), 7);
-            add(proxyItems, getUrlParam(r[19], r[20]), 4);
-            if (proxyAll) {
-                normalList.push(...proxyItems);
-                if (!normalList.length) normalList.push({type: 0});
-                aiList = null;
-            } else {
-                normalList.push({type: 0}, ...proxyItems), add(normalList, ipParam, 3), add(normalList, txtIpParam, 3, true);
-                normalList.push({type: 3}, {type: 3, param: proxyHost}), aiList = [...proxyItems];
-                add(aiList, ipParam || aiProxyip, 3), add(aiList, txtIpParam, 3, true), aiList.push({type: 3}, {type: 3, param: proxyHost});
-            }
-        }
-        const oldKey = urlListCacheKeys[urlListCacheIndex];
-        if (oldKey !== undefined) urlListCacheDict.delete(oldKey);
-        urlListCacheKeys[urlListCacheIndex] = clean;
-        urlListCacheDict.set(clean, {list: normalList, aiList});
-        urlListCacheIndex = (urlListCacheIndex + 1) % urlParamCacheLimit;
-        list = normalList;
-        if (aiList && parsedRequest.isAiDomain) {
-            if (colo === null) await getCurrentColo();
-            if (colo === 'HKG') list = aiList;
-        }
+    let info = clean.length < 6 || clean.length > 2048 ? fallbackPlan : planCache.get(clean);
+    if (info === undefined) info = buildPlanInfo(clean);
+    let {token, normal, ai} = info, useAi = 0;
+    if (parsedRequest.isAiDomain && ai > 0) {
+        if (colo === null) await getCurrentColo();
+        if (colo === 'HKG') useAi = 1;
     }
-    const skipDirect = list.length > 1 && (parsedRequest.isAiDomain || directFailTable.has(parsedRequest.host));
-    for (const {type, concurrent, param, txt} of list) {
-        if (type === 0 && skipDirect) continue;
+    const listCount = useAi ? ai : normal, list = info.lists[useAi];
+    const skipDirect = listCount > 1 && (parsedRequest.isAiDomain || directFailTable.has(parsedRequest.host));
+    for (let idx = 0; idx < listCount; idx++) {
+        let entry = list[idx];
+        if (entry === undefined) {
+            let type = planEntryWasm(token, useAi, idx);
+            if (type < 0) {
+                token = info.token = requestPlan(clean);
+                type = planEntryWasm(token, useAi, idx);
+            }
+            const itemCount = planOut[0], flags = planOut[1], mode = planOut[2], a = planOut[3], b = planOut[4];
+            const concurrent = flags & 1, txt = (flags & 2) ? true : undefined;
+            let param;
+            if (mode === 1) {
+                const item = k => {
+                    planItemWasm(token, type, a, b + k);
+                    if (type === 3) return getWasmStr(planOut[0], planOut[1]);
+                    if (type === 4) return {nat64Auth: getWasmStr(planOut[0], planOut[1]), proxyAll: !!(flags & 4)};
+                    const ul = planOut[3], pl = planOut[5];
+                    return {username: ul < 0 ? undefined : getWasmStr(planOut[2], ul), password: pl < 0 ? undefined : getWasmStr(planOut[4], pl), hostname: getWasmStr(planOut[0], planOut[1]), port: planOut[6]};
+                };
+                param = concurrent ? Array.from({length: itemCount}, (_, k) => item(k)) : item(0);
+            } else if (mode === 2) {
+                const s = b < 0 ? aiProxyip : getWasmStr(a, b);
+                param = concurrent ? [s] : s;
+            }
+            entry = list[idx] = {type, param, concurrent, txt};
+        }
+        if (entry.type === 0 && skipDirect) continue;
+        const {type, param, concurrent, txt} = entry;
         try {
             const exec = strategyExecutorMap.get(type);
             const sub = (concurrent && Array.isArray(param)) ? Math.max(1, Math.floor(concurrency / (param.length || 1))) : undefined;
